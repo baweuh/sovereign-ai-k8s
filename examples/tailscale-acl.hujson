@@ -1,0 +1,15 @@
+{
+  "groups": {
+    "group:soutenance": []
+  },
+  "tagOwners": {
+    "tag:ai-harness": ["autogroup:admin"]
+  },
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["group:soutenance"],
+      "dst": ["tag:ai-harness:443"]
+    }
+  ]
+}

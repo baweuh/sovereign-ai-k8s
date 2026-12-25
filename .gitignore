@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.secrets/
+.venv/
+.tmp/
+__pycache__/
+*.py[cod]
+models/model.gguf
+*.gguf
+.DS_Store
+docs/
+AGENTS.md

@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - model-pv.yaml
+  - tailscale-state-pvc.yaml
+patches:
+  - path: platform-patch.yaml
+  - path: tailscale-sidecar.yaml
+  - target:
+      kind: Deployment
+      name: llama-server
+      namespace: llm-core
+    path: qwen3-args-patch.yaml

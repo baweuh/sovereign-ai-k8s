@@ -1,0 +1,22 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "local/local-coder",
+  "provider": {
+    "local": {
+      "name": "LLM local K3s",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "https://edge-gateway.taile58237.ts.net/v1"
+      },
+      "models": {
+        "local-coder": {
+          "name": "Modèle local souverain",
+          "limit": {
+            "context": 16384,
+            "output": 1024
+          }
+        }
+      }
+    }
+  }
+}

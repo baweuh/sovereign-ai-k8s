@@ -1,0 +1,140 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llama-config
+  namespace: llm-core
+data:
+  MODEL_FILE: model.gguf
+  MODEL_SHA256: "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  /models/model.gguf"
+  CTX_SIZE: "16384"
+  GPU_LAYERS: "0"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llama-server
+  namespace: llm-core
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: llama-server
+  template:
+    metadata:
+      labels:
+        app: llama-server
+    spec:
+      nodeSelector:
+        gpu: amd
+      tolerations:
+        - key: gpu
+          operator: Equal
+          value: amd
+          effect: NoSchedule
+      automountServiceAccountToken: false
+      initContainers:
+        - name: verify-model-integrity
+          image: busybox:1.36.1
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", 'echo "$MODEL_SHA256" | sha256sum -c -']
+          envFrom:
+            - configMapRef:
+                name: llama-config
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+      containers:
+        - name: llama-server
+          image: ghcr.io/ggml-org/llama.cpp:server-v1.2.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --model
+            - /models/$(MODEL_FILE)
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8000"
+            - --ctx-size
+            - $(CTX_SIZE)
+            - --parallel
+            - "1"
+            - --n-gpu-layers
+            - $(GPU_LAYERS)
+            - --alias
+            - local-coder
+            - --jinja
+          envFrom:
+            - configMapRef:
+                name: llama-config
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              cpu: "8"
+              memory: 16Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 72
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: pvc-models-gguf
+            readOnly: true
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llama-svc
+  namespace: llm-core
+spec:
+  selector:
+    app: llama-server
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

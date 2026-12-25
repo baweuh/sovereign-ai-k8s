@@ -1,0 +1,184 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-opencode-workspace
+  namespace: ai-harness
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: opencode-config
+  namespace: ai-harness
+data:
+  opencode.json: |
+    {
+      "$schema": "https://opencode.ai/config.json",
+      "model": "local/local-coder",
+      "agent": {
+        "chat": {
+          "description": "Dialogue local sans outils",
+          "mode": "primary",
+          "prompt": "You are a concise assistant. Answer directly and never use tools.",
+          "tools": {
+            "bash": false,
+            "edit": false,
+            "write": false,
+            "read": false,
+            "grep": false,
+            "glob": false,
+            "list": false,
+            "patch": false,
+            "todowrite": false,
+            "todoread": false,
+            "task": false,
+            "webfetch": false,
+            "websearch": false,
+            "skill": false,
+            "lsp": false,
+            "question": false
+          }
+        }
+      },
+      "permission": {
+        "edit": "allow",
+        "bash": "allow",
+        "webfetch": "deny",
+        "websearch": "deny"
+      },
+      "provider": {
+        "local": {
+          "name": "LLM local K3s",
+          "npm": "@ai-sdk/openai-compatible",
+          "options": {
+            "baseURL": "http://llm-proxy-svc.ai-harness.svc.cluster.local:8080/v1"
+          },
+          "models": {
+            "local-coder": {
+              "name": "Modèle local souverain",
+              "limit": {
+                "context": 16384,
+                "output": 1024
+              }
+            }
+          }
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opencode
+  namespace: ai-harness
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: opencode
+  template:
+    metadata:
+      labels:
+        app: opencode
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: opencode
+          image: registry.local/opencode-harness:v1
+          imagePullPolicy: IfNotPresent
+          command:
+            - opencode
+            - web
+            - --hostname
+            - 0.0.0.0
+            - --port
+            - "3000"
+            - --print-logs
+            - --log-level
+            - INFO
+          env:
+            - name: HOME
+              value: /home/opencode
+          ports:
+            - name: http
+              containerPort: 3000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "4"
+              memory: 6Gi
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: tmp
+              mountPath: /tmp
+            - name: home-cache
+              mountPath: /home/opencode
+            - name: config
+              mountPath: /home/opencode/.config/opencode/opencode.json
+              subPath: opencode.json
+              readOnly: true
+      volumes:
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: pvc-opencode-workspace
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: home-cache
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: config
+          configMap:
+            name: opencode-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opencode-svc
+  namespace: ai-harness
+spec:
+  selector:
+    app: opencode
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

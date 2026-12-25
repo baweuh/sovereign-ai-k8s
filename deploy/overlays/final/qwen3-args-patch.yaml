@@ -1,0 +1,6 @@
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --chat-template-kwargs
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: '{"enable_thinking":false}'

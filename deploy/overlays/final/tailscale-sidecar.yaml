@@ -1,0 +1,82 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-gateway
+  namespace: edge-vpn
+spec:
+  template:
+    spec:
+      containers:
+        - name: tailscale
+          image: tailscale/tailscale:v1.90.6
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              tailscaled --tun=tailscale0 --state=/var/lib/tailscale/tailscaled.state --socket=/var/run/tailscale/tailscaled.sock &
+              TAILSCALED_PID=$!
+              trap 'kill "$TAILSCALED_PID" 2>/dev/null || true' TERM INT
+              for attempt in $(seq 1 30); do
+                if tailscale --socket=/var/run/tailscale/tailscaled.sock status >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 1
+              done
+              tailscale --socket=/var/run/tailscale/tailscaled.sock up \
+                --auth-key="$TS_AUTHKEY" \
+                --hostname="$TS_HOSTNAME" \
+                --advertise-tags=tag:ai-harness \
+                --accept-routes=false \
+                --accept-dns=false
+              tailscale --socket=/var/run/tailscale/tailscaled.sock serve \
+                --bg --https=443 http://127.0.0.1:8080
+              wait "$TAILSCALED_PID"
+          env:
+            - name: TS_HOSTNAME
+              value: edge-gateway
+            - name: TS_AUTHKEY
+              valueFrom:
+                secretKeyRef:
+                  name: tailscale-auth
+                  key: auth-key
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              add: [NET_ADMIN]
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          readinessProbe:
+            exec:
+              command: ["tailscale", "--socket=/var/run/tailscale/tailscaled.sock", "status"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 12
+          livenessProbe:
+            exec:
+              command: ["tailscale", "--socket=/var/run/tailscale/tailscaled.sock", "status"]
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - name: tailscale-state
+              mountPath: /var/lib/tailscale
+            - name: tailscale-run
+              mountPath: /var/run/tailscale
+            - name: dev-net-tun
+              mountPath: /dev/net/tun
+      volumes:
+        - name: tailscale-state
+          persistentVolumeClaim:
+            claimName: tailscale-state
+        - name: tailscale-run
+          emptyDir: {}
+        - name: dev-net-tun
+          hostPath:
+            path: /dev/net/tun
+            type: CharDevice

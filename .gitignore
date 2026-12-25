@@ -9,5 +9,4 @@ __pycache__/
 models/model.gguf
 *.gguf
 .DS_Store
-docs/
 AGENTS.md
